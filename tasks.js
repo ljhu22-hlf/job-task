@@ -47,7 +47,10 @@ window.TASKS = {
     instructions: "Researchers use time-lapse cameras to monitor penguin colonies and study changes in population size, breeding activity, and behavior. You will view photographs of penguin colonies. For each photograph, enter the total number of penguins visible. Penguins that are partly hidden or far in the distance should still be counted when they are visible.",
     dir: "penguin/",
     csv: "answer_key.csv",
-    // correct only if the typed number equals the expert total count (correct_answer)
+    // correct if |typed number - expert total count| <= tolerance (0 = exact match)
+    tolerance: 0,
+    // EASIER VERSION: only images with 5-16 penguins (drops nearly empty images and the dense 18-35 penguin ones)
+    filter: it => it.key >= 5 && it.key <= 16,
     parse: r => ({ file: r.image_file, key: parseInt(r.correct_answer) })
   }
 };

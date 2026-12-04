@@ -44,7 +44,7 @@
 </main>
 <footer id="footer">Items completed: <span id="count">0</span><span id="demo" style="color:#800000;font-weight:700"></span></footer>
 
-<script src="tasks.js"></script>
+<script src="tasks.js?v=20261204"></script>
 <script>
 // ---------------- setup ----------------
 const P = new URLSearchParams(location.search);
@@ -57,6 +57,7 @@ const T = window.TASKS[taskId];
 const stage = document.getElementById("stage");
 if (!T) { stage.textContent = "Unknown task: " + taskId; throw new Error("unknown task"); }
 
+let pausedAt = null;
 let deadline = null, finished = false, queue = [], pass = 0, qi = 0, ITEMS = [], practiceItem = null;
 const log = [];
 const fmt = s => String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
@@ -99,6 +100,7 @@ function score(item, resp) {
     const k = item.key, dx = resp.x * k.w - k.x, dy = resp.y * k.h - k.y;
     return Math.sqrt(dx * dx + dy * dy) <= k.r;
   }
+  if (taskId === "penguin") return Math.abs(resp.answer - item.key) <= (T.tolerance || 0);
   return resp.answer === item.key;
 }
 function answerText(item) {
@@ -152,16 +154,35 @@ R.penguin = (item, submit) => {
   inp.focus();
 };
 
+// ---------------- feedback screen: shows right/wrong and the right answer ----------------
+// Used for the practice item, and for every item in demo mode (?demo=1).
+function feedback(item, resp, label, note, onContinue) {
+  const ok = score(item, resp);
+  let visual, msg;
+  if (taskId === "plant") {
+    const k = item.key, wrap = el("div", { className: "wrap" });
+    wrap.append(img(item.file));
+    wrap.append(el("div", { style: `position:absolute;left:${k.x / k.w * 100}%;top:${k.y / k.h * 100}%;width:${2 * k.r / k.w * 100}%;height:${2 * k.r / k.h * 100}%;transform:translate(-50%,-50%);border:3px solid #1a8f3c;border-radius:50%;pointer-events:none` }));
+    wrap.append(el("div", { className: "dot", style: `left:${resp.x * 100}%;top:${resp.y * 100}%` }));
+    visual = box(wrap);
+    msg = (ok ? "Correct." : "Incorrect.") + " The green circle marks the target leaf; the red dot is your click.";
+  } else {
+    visual = box(img(item.file));
+    msg = (ok ? "Correct." : "Incorrect.") + " The correct answer: " + answerText(item) + ".";
+  }
+  stage.replaceChildren(visual,
+    el("div", { className: "fb", style: `color:${ok ? "#1a8f3c" : "#b00020"};font-weight:700`, textContent: msg }),
+    el("p", { textContent: note }),
+    el("button", { className: "primary", textContent: label, onclick: onContinue }));
+}
+
 // ---------------- practice (untimed, unscored) ----------------
 function runPractice() {
   banner("Practice item: not timed and not scored");
   R[taskId](practiceItem, resp => {
-    const ok = score(practiceItem, resp);
-    const msg = ok ? "Correct." : (taskId === "plant" ? "Not quite. The target is the circled leaf." : "Not quite. The correct answer was: " + answerText(practiceItem) + ".");
-    stage.replaceChildren(
-      el("div", { className: "fb", textContent: msg }),
-      el("p", { textContent: `The timed task starts when you click below. You will have ${DURATION / 1000} seconds. There is no feedback during the timed task.` }),
-      el("button", { className: "primary", textContent: "Start timed task", onclick: begin }));
+    feedback(practiceItem, resp, "Start timed task",
+      `The timed task starts when you click below. You will have ${DURATION / 1000} seconds.` + (DEMO ? "" : " There is no feedback during the timed task."),
+      begin);
   });
 }
 
@@ -175,11 +196,13 @@ function show() {
     const ok = score(item, resp);
     log.push({ item: item.file, pass: myPass, rt_ms: Date.now() - t0, response: resp, correct: ok });
     document.getElementById("count").textContent = log.length;
-    if (DEMO) {
+    if (DEMO) {                                      // demo only: running score + feedback after every item
       const nOk = log.filter(l => l.correct).length;
-      document.getElementById("demo").textContent =
-        `  |  DEMO score: ${nOk} correct of ${log.length} (${Math.round(100 * nOk / log.length)}%)  |  Last item: ` +
-        (ok ? "correct" : "incorrect" + (taskId === "plant" ? "" : " (answer: " + answerText(item) + ")"));
+      document.getElementById("demo").textContent = `  |  DEMO score: ${nOk} correct of ${log.length} (${Math.round(100 * nOk / log.length)}%)`;
+      pausedAt = Date.now();                          // freeze the timer while feedback is on screen
+      feedback(item, resp, "Next item", "Demo mode: the timer is paused while you read this feedback.",
+        () => { deadline += Date.now() - pausedAt; pausedAt = null; show(); });
+      return;
     }
     show();
   });
@@ -191,6 +214,7 @@ function begin() {
   deadline = Date.now() + DURATION;
   queue = shuffle(ITEMS);
   const tick = setInterval(() => {
+    if (pausedAt) return;
     const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
     document.getElementById("timer").textContent = fmt(left);
     if (left <= 0) { clearInterval(tick); finish(); }
@@ -220,7 +244,7 @@ function finish() {
 (async function init() {
   try {
     const rows = await loadCSV(T.dir + T.csv);
-    ITEMS = rows.map(T.parse).filter(it => !T.keep || T.keep.includes(it.key));
+    ITEMS = rows.map(T.parse).filter(it => !T.keep || T.keep.includes(it.key)).filter(it => !T.filter || T.filter(it));
     if (!ITEMS.length) throw new Error("no items in " + T.dir + T.csv);
     if (PRACTICE && ITEMS.length > 1) {                          // practice item is removed from the scored pool
       const k = Math.floor(Math.random() * ITEMS.length);
